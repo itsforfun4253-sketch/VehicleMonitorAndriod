@@ -4,60 +4,90 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Install Java
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 3. Install Gradle 8.9
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
+      # 4. Locate Android SDK
       - name: Find Android SDK
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-          echo "Android SDK: $SDK_ROOT"
+
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK not found"
+            exit 1
+          fi
 
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
             -type f -name sdkmanager -print -quit)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+            echo "sdkmanager not found"
             exit 1
           fi
 
-          echo "Found sdkmanager: $SDKMANAGER"
+          echo "SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-          echo "SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "Android SDK found successfully"
 
+      # 5. Accept Android licenses
       - name: Accept Android SDK licenses
         run: |
           yes | sdkmanager --licenses || true
 
+      # 6. Install Android SDK packages
       - name: Install Android SDK
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
+      # 7. Check project folder
+      - name: Check Android project
+        run: |
+          ls -la VehicleMonitorAndroid
+
+          if [ ! -f VehicleMonitorAndroid/settings.gradle ] && \
+             [ ! -f VehicleMonitorAndroid/settings.gradle.kts ]; then
+            echo "Android Gradle project settings file not found"
+            exit 1
+          fi
+
+      # 8. Build APK
       - name: Build debug APK
         run: |
           cd VehicleMonitorAndroid
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          gradle assembleDebug --no-daemon
 
+      # 9. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: VehicleMonitor-debug-apk
           path: VehicleMonitorAndroid/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
